@@ -60,6 +60,32 @@ The server only uses the Let's Encrypt TLS certificate of prod.yopenedi.ch. Ther
 separate AS2 certificate: `cert` / `private-key` are commented out in
 `server/conf/application.conf`, so MDNs go out unsigned.
 
+Outbound, nothing is signed or encrypted at the AS2 level, so partners' AS2 (often
+self-signed) certificates are never needed. HTTPS still is: Java checks each partner's
+TLS certificate against its CA store, `/etc/ssl/certs/java/cacerts` on both servers.
+Ubuntu 20.04's store is old, so a partner moving to a newer CA can break dispatch with
+`PKIX path building failed`.
+
+* **compacer / FEGIME** (`fegime-comsrv-prod.compacer.net:9444`): the `*.compacer.net`
+  certificate from 3.12.2026 chains to *Telekom Security TLS RSA Root 2023*, which the
+  store lacked. Installed on prod and test on 26.11.2026 from compacer's
+  `Bundel_compacer_net_2027.zip` (cross-signed by T-TeleSec GlobalRoot Class 3, SHA-256
+  `63:06:C4:91:F9:D1:CE:CE:DE:F4:64:20:E0:28:60:19:22:C0:10:6D:D0:B4:8A:61:A7:45:4F:9E:D3:8C:D6:49`).
+
+Add a CA through Ubuntu, not with `keytool` directly: `ca-certificates-java` rebuilds the
+Java store on every `ca-certificates` update and would drop a manual import.
+```
+sudo cp root.pem /usr/local/share/ca-certificates/<name>.crt   # extension must be .crt
+sudo update-ca-certificates                                     # "1 added", Java store included
+sudo svc -d /etc/service/prod.yopenedi.ch && sudo svc -u /etc/service/prod.yopenedi.ch
+```
+Java reads the store only at startup, hence the restart; the email-fetcher picks it up
+on its next run. Check with `keytool -list -cacerts -storepass changeit | grep <name>`.
+
+Both servers also run Java with `-XX:-UseBASE64Intrinsics` (CVE-2026-114938, OpenJDK
+>= 17.0.6 on AVX-512 VBMI CPUs) until a patched JDK is installed: in `JAVA_OPTS` of the
+service's `run` script and in every `java -jar` wrapper in `/usr/local/bin`.
+
 ## Certbot for Ubuntu 20.04
 * https://certbot.eff.org/lets-encrypt/ubuntufocal-other
 * `certbot certonly --server https://acme-v02.api.letsencrypt.org/directory --manual --preferred-challenges dns -d 'test.yopenedi.ch'`
